@@ -46,31 +46,3 @@ for endpoint in criteria solution verifiers hash score; do
   curl -fsSL -o "$DATE/$endpoint" "https://daily-turing.peiphy.xyz/archive/$DATE/$endpoint"
 done
 ```
-
-## Downloading with `wget`
-
-Download a single endpoint (e.g., today's criteria):
-```bash
-wget https://daily-turing.peiphy.xyz/today/criteria
-```
-
-Print a single endpoint to stdout without saving a file:
-```bash
-wget -qO- https://daily-turing.peiphy.xyz/today/criteria
-```
-
-Download all 5 files for today:
-```bash
-for endpoint in criteria solution verifiers hash score; do
-  wget -q "https://daily-turing.peiphy.xyz/today/$endpoint"
-done
-```
-
-Download all 5 files for a specific archived date (replace `2026-04-01` with the desired date):
-```bash
-DATE="2026-04-01"
-mkdir -p "$DATE"
-for endpoint in criteria solution verifiers hash score; do
-  wget -q -P "$DATE" "https://daily-turing.peiphy.xyz/archive/$DATE/$endpoint"
-done
-```
