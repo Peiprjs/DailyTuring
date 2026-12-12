@@ -123,6 +123,8 @@ if (fs.existsSync(ARCHIVE_DIR) && fs.statSync(ARCHIVE_DIR).isDirectory()) {
         const directoryPath = path.join(ARCHIVE_DIR, entry.name);
         registerRecord(normalizedDate, {
             available: hasCompleteData(directoryPath),
+            basePath: `archive/${entry.name}`,
+            directoryPath,
             href: `archive/${entry.name}/criteria`,
             isToday: false,
         });
@@ -132,6 +134,8 @@ if (fs.existsSync(ARCHIVE_DIR) && fs.statSync(ARCHIVE_DIR).isDirectory()) {
 if (fs.existsSync(TODAY_DIR) && fs.statSync(TODAY_DIR).isDirectory()) {
     registerRecord(TODAY_DATE, {
         available: hasCompleteData(TODAY_DIR),
+        basePath: 'today',
+        directoryPath: TODAY_DIR,
         href: 'today/criteria',
         isToday: true,
     });
@@ -222,7 +226,7 @@ for (const entry of monthSequence) {
 }
 flushPendingEmptyMonths();
 
-const loadPuzzleData = (directoryPath) => {
+const loadPuzzleData = (directoryPath, basePath) => {
     if (!fs.existsSync(directoryPath) || !fs.statSync(directoryPath).isDirectory()) {
         return null;
     }
@@ -239,6 +243,7 @@ const loadPuzzleData = (directoryPath) => {
 
     return {
         complete: presentCount === REQUIRED_ENDPOINTS.length,
+        basePath,
         raw,
         hash: raw.hash,
         criteria: parseJsonArray(raw.criteria),
@@ -248,37 +253,40 @@ const loadPuzzleData = (directoryPath) => {
     };
 };
 
-const todayPuzzle = loadPuzzleData(TODAY_DIR);
-
-const renderTodaySection = () => {
-    const formattedDate = escapeHtml(TODAY_DATE);
-
-    if (!todayPuzzle) {
-        return `
-      <section class="today-card" aria-labelledby="today-heading">
-        <div class="today-header">
-          <div>
-            <h2 id="today-heading">Today's Puzzle</h2>
-            <p class="today-date">${formattedDate}</p>
-          </div>
-          <span class="status-badge status-missing">No data yet</span>
-        </div>
-        <p class="today-empty">Today's puzzle files are not available yet. Check back after the daily scrape runs.</p>
-      </section>
-    `;
+const puzzlesByDate = {};
+for (const [dateKey, record] of dayRecords.entries()) {
+    if (!record.available && dateKey !== TODAY_DATE) {
+        continue;
     }
 
-    const statusBadge = todayPuzzle.complete
-        ? '<span class="status-badge status-complete">Complete</span>'
-        : '<span class="status-badge status-incomplete">Partial data</span>';
+    const puzzle = loadPuzzleData(record.directoryPath, record.basePath);
+    if (puzzle) {
+        puzzlesByDate[dateKey] = {
+            date: dateKey,
+            isToday: dateKey === TODAY_DATE,
+            ...puzzle,
+        };
+    }
+}
 
-    const hashBlock = todayPuzzle.hash
+const selectableDates = Array.from(
+    new Set([TODAY_DATE, ...Object.keys(puzzlesByDate)])
+).sort((a, b) => b.localeCompare(a));
+
+const todayPuzzle = puzzlesByDate[TODAY_DATE] || null;
+
+const renderPuzzleBody = (puzzle) => {
+    if (!puzzle) {
+        return `<p class="today-empty">Puzzle files are not available for this day yet. Check back after the daily scrape runs.</p>`;
+    }
+
+    const hashBlock = puzzle.hash
         ? `
           <div class="hash-box">
             <span class="field-label">Puzzle Hash</span>
             <div class="hash-row">
-              <code class="hash-value" id="today-hash">${escapeHtml(todayPuzzle.hash)}</code>
-              <button type="button" class="copy-btn" data-copy-target="today-hash">Copy</button>
+              <code class="hash-value" id="puzzle-hash">${escapeHtml(puzzle.hash)}</code>
+              <button type="button" class="copy-btn" data-copy-target="puzzle-hash">Copy</button>
             </div>
           </div>
         `
@@ -291,14 +299,14 @@ const renderTodaySection = () => {
 
     let cardsBlock = '';
     if (
-        todayPuzzle.criteria &&
-        todayPuzzle.verifiers &&
-        todayPuzzle.criteria.length > 0 &&
-        todayPuzzle.criteria.length === todayPuzzle.verifiers.length
+        puzzle.criteria &&
+        puzzle.verifiers &&
+        puzzle.criteria.length > 0 &&
+        puzzle.criteria.length === puzzle.verifiers.length
     ) {
-        const pairs = todayPuzzle.criteria.map((criterion, index) => {
+        const pairs = puzzle.criteria.map((criterion, index) => {
             const letter = String.fromCharCode(65 + index);
-            const verifier = todayPuzzle.verifiers[index];
+            const verifier = puzzle.verifiers[index];
             return `
               <div class="verifier-card">
                 <span class="slot-letter">${escapeHtml(letter)}</span>
@@ -316,11 +324,11 @@ const renderTodaySection = () => {
           </div>
         `;
     } else {
-        const criteriaText = todayPuzzle.raw.criteria
-            ? `<code>${escapeHtml(todayPuzzle.raw.criteria)}</code>`
+        const criteriaText = puzzle.raw.criteria
+            ? `<code>${escapeHtml(puzzle.raw.criteria)}</code>`
             : '<span class="missing-value">Unavailable</span>';
-        const verifiersText = todayPuzzle.raw.verifiers
-            ? `<code>${escapeHtml(todayPuzzle.raw.verifiers)}</code>`
+        const verifiersText = puzzle.raw.verifiers
+            ? `<code>${escapeHtml(puzzle.raw.verifiers)}</code>`
             : '<span class="missing-value">Unavailable</span>';
         cardsBlock = `
           <div class="today-block today-fallback-grid">
@@ -337,25 +345,25 @@ const renderTodaySection = () => {
     }
 
     let scoreValueHtml = '<span class="missing-value">Unavailable</span>';
-    if (todayPuzzle.score && todayPuzzle.score.length === 2) {
-        const [rounds, questions] = todayPuzzle.score;
+    if (puzzle.score && puzzle.score.length === 2) {
+        const [rounds, questions] = puzzle.score;
         const roundsLabel = rounds === '1' ? 'round' : 'rounds';
         const questionsLabel = questions === '1' ? 'question' : 'questions';
         scoreValueHtml = `<strong>${escapeHtml(rounds)}</strong> ${roundsLabel} &middot; <strong>${escapeHtml(questions)}</strong> ${questionsLabel}`;
-    } else if (todayPuzzle.raw.score) {
-        scoreValueHtml = `<code>${escapeHtml(todayPuzzle.raw.score)}</code>`;
+    } else if (puzzle.raw.score) {
+        scoreValueHtml = `<code>${escapeHtml(puzzle.raw.score)}</code>`;
     }
 
     let solutionBodyHtml = '<span class="missing-value">Unavailable</span>';
-    if (todayPuzzle.solution && todayPuzzle.solution.length === 3) {
+    if (puzzle.solution && puzzle.solution.length === 3) {
         const shapes = [
             { symbol: '▲', name: 'Blue triangle', cls: 'digit-triangle' },
             { symbol: '■', name: 'Yellow square', cls: 'digit-square' },
             { symbol: '●', name: 'Purple circle', cls: 'digit-circle' },
         ];
         solutionBodyHtml = `
-          <div class="solution-digits" aria-label="Solution code ${escapeHtml(todayPuzzle.solution.join(''))}">
-            ${todayPuzzle.solution
+          <div class="solution-digits" aria-label="Solution code ${escapeHtml(puzzle.solution.join(''))}">
+            ${puzzle.solution
                 .map(
                     (digit, index) => `
                   <span class="solution-digit ${shapes[index].cls}" title="${shapes[index].name}">
@@ -367,27 +375,57 @@ const renderTodaySection = () => {
                 .join('')}
           </div>
         `;
-    } else if (todayPuzzle.raw.solution) {
-        solutionBodyHtml = `<code>${escapeHtml(todayPuzzle.raw.solution)}</code>`;
+    } else if (puzzle.raw.solution) {
+        solutionBodyHtml = `<code>${escapeHtml(puzzle.raw.solution)}</code>`;
+    }
+
+    let verifyBlock = '';
+    if (puzzle.solution && puzzle.solution.length === 3) {
+        const shapes = [
+            { symbol: '▲', name: 'Blue triangle', cls: 'digit-triangle' },
+            { symbol: '■', name: 'Yellow square', cls: 'digit-square' },
+            { symbol: '●', name: 'Purple circle', cls: 'digit-circle' },
+        ];
+        verifyBlock = `
+          <div class="verify-box">
+            <span class="field-label">Verify Your Answer</span>
+            <form class="verify-form" data-verify-form data-date="${escapeHtml(puzzle.date)}" novalidate>
+              <div class="verify-inputs">
+                ${shapes
+                    .map(
+                        (shape, index) => `
+                      <label class="verify-digit ${shape.cls}" title="${shape.name} (1-5)">
+                        <span class="digit-shape" aria-hidden="true">${shape.symbol}</span>
+                        <input
+                          type="text"
+                          inputmode="numeric"
+                          pattern="[1-5]"
+                          maxlength="1"
+                          autocomplete="off"
+                          aria-label="${shape.name} digit"
+                          data-verify-index="${index}"
+                        />
+                      </label>
+                    `
+                    )
+                    .join('')}
+              </div>
+              <button type="submit" class="verify-btn">Verify</button>
+              <span class="verify-feedback" data-verify-feedback aria-live="polite"></span>
+            </form>
+          </div>
+        `;
     }
 
     const endpointLinks = REQUIRED_ENDPOINTS.map((endpoint) => {
-        const isPresent = todayPuzzle.raw[endpoint] !== null;
+        const isPresent = puzzle.raw[endpoint] !== null;
         if (isPresent) {
-            return `<a class="endpoint-link" href="/today/${endpoint}">${endpoint}</a>`;
+            return `<a class="endpoint-link" href="/${escapeHtml(puzzle.basePath)}/${endpoint}">${endpoint}</a>`;
         }
         return `<span class="endpoint-link missing" title="Missing or empty">${endpoint}</span>`;
     }).join('');
 
     return `
-      <section class="today-card" aria-labelledby="today-heading">
-        <div class="today-header">
-          <div>
-            <h2 id="today-heading">Today's Puzzle</h2>
-            <p class="today-date">${formattedDate}</p>
-          </div>
-          ${statusBadge}
-        </div>
         <div class="today-top-row">
           ${hashBlock}
           <div class="score-box">
@@ -396,6 +434,7 @@ const renderTodaySection = () => {
           </div>
         </div>
         ${cardsBlock}
+        ${verifyBlock}
         <div class="today-footer-row">
           <details class="spoiler">
             <summary class="spoiler-summary">Reveal solution</summary>
@@ -405,6 +444,54 @@ const renderTodaySection = () => {
             <span class="endpoint-links-label">Raw files:</span>
             ${endpointLinks}
           </div>
+        </div>
+    `;
+};
+
+const renderPuzzleViewer = () => {
+    const formattedDate = escapeHtml(TODAY_DATE);
+    const statusClass = !todayPuzzle
+        ? 'status-missing'
+        : todayPuzzle.complete
+            ? 'status-complete'
+            : 'status-incomplete';
+    const statusText = !todayPuzzle
+        ? 'No data yet'
+        : todayPuzzle.complete
+            ? 'Complete'
+            : 'Partial data';
+
+    const dateOptions = selectableDates
+        .map((dateKey) => {
+            const label = dateKey === TODAY_DATE ? `${dateKey} (Today)` : dateKey;
+            const selected = dateKey === TODAY_DATE ? ' selected' : '';
+            return `<option value="${escapeHtml(dateKey)}"${selected}>${escapeHtml(label)}</option>`;
+        })
+        .join('');
+
+    const hasPreviousDay = selectableDates.length > 1;
+
+    return `
+      <section class="today-card" id="puzzle-viewer" aria-labelledby="puzzle-heading">
+        <div class="today-header">
+          <div>
+            <h2 id="puzzle-heading">Today's Puzzle</h2>
+            <p class="today-date" id="puzzle-date">${formattedDate}</p>
+          </div>
+          <div class="today-header-right">
+            <div class="date-controls" aria-label="Select puzzle date">
+              <button type="button" class="nav-btn" id="prev-day-btn" title="Previous available day" aria-label="Previous available day"${hasPreviousDay ? '' : ' disabled'}>&larr;</button>
+              <select class="date-select" id="puzzle-date-select" aria-label="Choose a puzzle date">
+                ${dateOptions}
+              </select>
+              <button type="button" class="nav-btn" id="next-day-btn" title="Next available day" aria-label="Next available day" disabled>&rarr;</button>
+              <button type="button" class="today-btn" id="today-btn" hidden>Today</button>
+            </div>
+            <span class="status-badge ${statusClass}" id="puzzle-status">${statusText}</span>
+          </div>
+        </div>
+        <div class="puzzle-body" id="puzzle-body">
+          ${renderPuzzleBody(todayPuzzle)}
         </div>
       </section>
     `;
@@ -416,9 +503,10 @@ const renderDayCell = (year, month, day) => {
     const label = String(day);
     const isToday = dateKey === TODAY_DATE;
     const todayClass = isToday ? ' today' : '';
+    const selectedClass = isToday ? ' selected' : '';
 
     if (record && record.available) {
-        return `<a class="day available${todayClass}" href="/${record.href}" title="${dateKey}${isToday ? ' (today)' : ''}">${label}</a>`;
+        return `<a class="day available${todayClass}${selectedClass}" href="#${dateKey}" data-date="${dateKey}" title="${dateKey}${isToday ? ' (today)' : ''}">${label}</a>`;
     }
 
     return `<span class="day unavailable${todayClass}" title="${dateKey}${isToday ? ' (today)' : ''}: no complete data">${label}</span>`;
@@ -489,6 +577,19 @@ const renderEmptyMonthGroup = (months) => {
 const renderCalendarItem = (item) =>
     item.type === 'gap' ? renderEmptyMonthGroup(item.months) : renderMonth(item);
 
+const serializeJsonForScript = (value) =>
+    JSON.stringify(value)
+        .replace(/</g, '\\u003c')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+
+const embeddedPuzzlePayload = serializeJsonForScript({
+    todayDate: TODAY_DATE,
+    selectableDates,
+    puzzlesByDate,
+    endpoints: REQUIRED_ENDPOINTS,
+});
+
 const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -537,13 +638,65 @@ const html = `<!doctype html>
     }
     .today-header {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
       gap: 1rem;
       flex-wrap: wrap;
     }
     .today-header h2 {
       font-size: 1.3rem;
+    }
+    .today-header-right {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .date-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      flex-wrap: wrap;
+    }
+    .nav-btn,
+    .today-btn,
+    .date-select {
+      background: #0f172a;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+      border-radius: 0.45rem;
+      font-size: 0.85rem;
+      height: 2rem;
+    }
+    .nav-btn,
+    .today-btn {
+      padding: 0 0.6rem;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .nav-btn:hover:not(:disabled),
+    .today-btn:hover,
+    .date-select:hover {
+      background: #1e293b;
+      border-color: #64748b;
+    }
+    .nav-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .today-btn {
+      color: #38bdf8;
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+    .date-select {
+      padding: 0 0.55rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .puzzle-body {
+      display: flex;
+      flex-direction: column;
+      gap: 1.15rem;
     }
     .today-date {
       margin: 0.2rem 0 0;
@@ -691,6 +844,73 @@ const html = `<!doctype html>
       padding-top: 0.35rem;
       border-top: 1px solid #1e293b;
     }
+    .verify-box {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 0.65rem;
+      padding: 0.85rem 1rem;
+    }
+    .verify-form {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .verify-inputs {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .verify-digit {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.3rem 0.55rem;
+      border-radius: 0.5rem;
+      background: #111827;
+      border: 1px solid #334155;
+    }
+    .verify-digit:focus-within {
+      border-color: #38bdf8;
+    }
+    .verify-digit input {
+      width: 1.65rem;
+      border: none;
+      background: transparent;
+      color: #f8fafc;
+      font-size: 1.05rem;
+      font-weight: 700;
+      text-align: center;
+      outline: none;
+      font-family: inherit;
+    }
+    .verify-btn {
+      background: #38bdf8;
+      color: #0f172a;
+      border: 1px solid #38bdf8;
+      border-radius: 0.5rem;
+      padding: 0.45rem 0.95rem;
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .verify-btn:hover {
+      background: #7dd3fc;
+      border-color: #7dd3fc;
+    }
+    .verify-feedback {
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+    .verify-feedback.is-correct {
+      color: #86efac;
+    }
+    .verify-feedback.is-incorrect {
+      color: #fca5a5;
+    }
+    .verify-feedback.is-error {
+      color: #fcd34d;
+    }
     .spoiler {
       display: inline-flex;
       flex-direction: column;
@@ -807,6 +1027,10 @@ const html = `<!doctype html>
       background: #e2e8f0;
       box-shadow: 0 0 0 2px #38bdf8;
     }
+    .swatch.selected {
+      background: #38bdf8;
+      border-color: #38bdf8;
+    }
     .calendar {
       display: grid;
       gap: 1.25rem;
@@ -860,6 +1084,10 @@ const html = `<!doctype html>
     }
     .day.today {
       box-shadow: 0 0 0 2px #38bdf8;
+    }
+    .day.available.selected {
+      background: #38bdf8;
+      color: #0f172a;
     }
     .day.empty {
       visibility: hidden;
@@ -921,39 +1149,415 @@ const html = `<!doctype html>
 <body>
   <main>
     <h1>Daily Turing</h1>
-    <p>Today's Turing Machine puzzle details and full archive calendar.</p>
-    ${renderTodaySection()}
+    <p>View today's Turing Machine puzzle or pick any previous day from the selector or archive calendar.</p>
+    ${renderPuzzleViewer()}
     <h2 class="section-heading">Archive Calendar</h2>
-    <p>Days with complete data are shown normally and are clickable. Gray days have missing data or 0-byte files.</p>
+    <p>Click any available day to load its puzzle in the top bar. Gray days have missing data or 0-byte files.</p>
     <p>A day is considered complete only when all endpoints (<code>criteria</code>, <code>solution</code>, <code>verifiers</code>, <code>hash</code>, <code>score</code>) are non-empty.</p>
     <div class="legend">
       <span class="legend-item"><span class="swatch available"></span> Complete data</span>
       <span class="legend-item"><span class="swatch unavailable"></span> Missing or incomplete data</span>
       <span class="legend-item"><span class="swatch today"></span> Today</span>
+      <span class="legend-item"><span class="swatch selected"></span> Selected</span>
     </div>
     <div class="calendar">
       ${calendarItems.map(renderCalendarItem).join('')}
     </div>
   </main>
+  <script id="puzzle-data" type="application/json">${embeddedPuzzlePayload}</script>
   <script>
-    document.querySelectorAll('[data-copy-target]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        const target = document.getElementById(button.dataset.copyTarget);
-        if (!target || !navigator.clipboard) {
+    (() => {
+      const dataEl = document.getElementById('puzzle-data');
+      if (!dataEl) {
+        return;
+      }
+
+      const payload = JSON.parse(dataEl.textContent);
+      const { todayDate, selectableDates, puzzlesByDate, endpoints } = payload;
+
+      const viewerEl = document.getElementById('puzzle-viewer');
+      const headingEl = document.getElementById('puzzle-heading');
+      const dateEl = document.getElementById('puzzle-date');
+      const statusEl = document.getElementById('puzzle-status');
+      const bodyEl = document.getElementById('puzzle-body');
+      const selectEl = document.getElementById('puzzle-date-select');
+      const prevBtn = document.getElementById('prev-day-btn');
+      const nextBtn = document.getElementById('next-day-btn');
+      const todayBtn = document.getElementById('today-btn');
+
+      const escapeHtml = (value) =>
+        String(value)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+
+      const renderPuzzleBodyHtml = (puzzle) => {
+        if (!puzzle) {
+          return '<p class="today-empty">Puzzle files are not available for this day yet. Check back after the daily scrape runs.</p>';
+        }
+
+        const hashBlock = puzzle.hash
+          ? '<div class="hash-box">' +
+              '<span class="field-label">Puzzle Hash</span>' +
+              '<div class="hash-row">' +
+                '<code class="hash-value" id="puzzle-hash">' + escapeHtml(puzzle.hash) + '</code>' +
+                '<button type="button" class="copy-btn" data-copy-target="puzzle-hash">Copy</button>' +
+              '</div>' +
+            '</div>'
+          : '<div class="hash-box">' +
+              '<span class="field-label">Puzzle Hash</span>' +
+              '<span class="missing-value">Unavailable</span>' +
+            '</div>';
+
+        let cardsBlock = '';
+        if (
+          Array.isArray(puzzle.criteria) &&
+          Array.isArray(puzzle.verifiers) &&
+          puzzle.criteria.length > 0 &&
+          puzzle.criteria.length === puzzle.verifiers.length
+        ) {
+          const pairs = puzzle.criteria
+            .map((criterion, index) => {
+              const letter = String.fromCharCode(65 + index);
+              const verifier = puzzle.verifiers[index];
+              return (
+                '<div class="verifier-card">' +
+                  '<span class="slot-letter">' + escapeHtml(letter) + '</span>' +
+                  '<div class="verifier-values">' +
+                    '<div><span class="mini-label">Criteria</span> <strong>' + escapeHtml(criterion) + '</strong></div>' +
+                    '<div><span class="mini-label">Verifier</span> <strong>' + escapeHtml(verifier) + '</strong></div>' +
+                  '</div>' +
+                '</div>'
+              );
+            })
+            .join('');
+          cardsBlock =
+            '<div class="today-block">' +
+              '<span class="field-label">Criteria &amp; Verifiers</span>' +
+              '<div class="verifier-grid">' + pairs + '</div>' +
+            '</div>';
+        } else {
+          const criteriaText = puzzle.raw && puzzle.raw.criteria
+            ? '<code>' + escapeHtml(puzzle.raw.criteria) + '</code>'
+            : '<span class="missing-value">Unavailable</span>';
+          const verifiersText = puzzle.raw && puzzle.raw.verifiers
+            ? '<code>' + escapeHtml(puzzle.raw.verifiers) + '</code>'
+            : '<span class="missing-value">Unavailable</span>';
+          cardsBlock =
+            '<div class="today-block today-fallback-grid">' +
+              '<div><span class="field-label">Criteria</span><div class="raw-value">' + criteriaText + '</div></div>' +
+              '<div><span class="field-label">Verifiers</span><div class="raw-value">' + verifiersText + '</div></div>' +
+            '</div>';
+        }
+
+        let scoreValueHtml = '<span class="missing-value">Unavailable</span>';
+        if (Array.isArray(puzzle.score) && puzzle.score.length === 2) {
+          const rounds = puzzle.score[0];
+          const questions = puzzle.score[1];
+          const roundsLabel = rounds === '1' ? 'round' : 'rounds';
+          const questionsLabel = questions === '1' ? 'question' : 'questions';
+          scoreValueHtml =
+            '<strong>' + escapeHtml(rounds) + '</strong> ' + roundsLabel +
+            ' &middot; <strong>' + escapeHtml(questions) + '</strong> ' + questionsLabel;
+        } else if (puzzle.raw && puzzle.raw.score) {
+          scoreValueHtml = '<code>' + escapeHtml(puzzle.raw.score) + '</code>';
+        }
+
+        let solutionBodyHtml = '<span class="missing-value">Unavailable</span>';
+        if (Array.isArray(puzzle.solution) && puzzle.solution.length === 3) {
+          const shapes = [
+            { symbol: '▲', name: 'Blue triangle', cls: 'digit-triangle' },
+            { symbol: '■', name: 'Yellow square', cls: 'digit-square' },
+            { symbol: '●', name: 'Purple circle', cls: 'digit-circle' },
+          ];
+          solutionBodyHtml =
+            '<div class="solution-digits" aria-label="Solution code ' + escapeHtml(puzzle.solution.join('')) + '">' +
+              puzzle.solution
+                .map((digit, index) => (
+                  '<span class="solution-digit ' + shapes[index].cls + '" title="' + shapes[index].name + '">' +
+                    '<span class="digit-shape" aria-hidden="true">' + shapes[index].symbol + '</span>' +
+                    '<span>' + escapeHtml(digit) + '</span>' +
+                  '</span>'
+                ))
+                .join('') +
+            '</div>';
+        } else if (puzzle.raw && puzzle.raw.solution) {
+          solutionBodyHtml = '<code>' + escapeHtml(puzzle.raw.solution) + '</code>';
+        }
+
+        let verifyBlock = '';
+        if (Array.isArray(puzzle.solution) && puzzle.solution.length === 3) {
+          const shapes = [
+            { symbol: '▲', name: 'Blue triangle', cls: 'digit-triangle' },
+            { symbol: '■', name: 'Yellow square', cls: 'digit-square' },
+            { symbol: '●', name: 'Purple circle', cls: 'digit-circle' },
+          ];
+          verifyBlock =
+            '<div class="verify-box">' +
+              '<span class="field-label">Verify Your Answer</span>' +
+              '<form class="verify-form" data-verify-form data-date="' + escapeHtml(puzzle.date) + '" novalidate>' +
+                '<div class="verify-inputs">' +
+                  shapes
+                    .map((shape, index) => (
+                      '<label class="verify-digit ' + shape.cls + '" title="' + shape.name + ' (1-5)">' +
+                        '<span class="digit-shape" aria-hidden="true">' + shape.symbol + '</span>' +
+                        '<input type="text" inputmode="numeric" pattern="[1-5]" maxlength="1" autocomplete="off" aria-label="' + shape.name + ' digit" data-verify-index="' + index + '" />' +
+                      '</label>'
+                    ))
+                    .join('') +
+                '</div>' +
+                '<button type="submit" class="verify-btn">Verify</button>' +
+                '<span class="verify-feedback" data-verify-feedback aria-live="polite"></span>' +
+              '</form>' +
+            '</div>';
+        }
+
+        const endpointLinks = endpoints
+          .map((endpoint) => {
+            const isPresent = puzzle.raw && puzzle.raw[endpoint] !== null;
+            if (isPresent) {
+              return '<a class="endpoint-link" href="/' + escapeHtml(puzzle.basePath) + '/' + endpoint + '">' + endpoint + '</a>';
+            }
+            return '<span class="endpoint-link missing" title="Missing or empty">' + endpoint + '</span>';
+          })
+          .join('');
+
+        return (
+          '<div class="today-top-row">' +
+            hashBlock +
+            '<div class="score-box">' +
+              '<span class="field-label">Machine Score</span>' +
+              '<div class="score-value">' + scoreValueHtml + '</div>' +
+            '</div>' +
+          '</div>' +
+          cardsBlock +
+          verifyBlock +
+          '<div class="today-footer-row">' +
+            '<details class="spoiler">' +
+              '<summary class="spoiler-summary">Reveal solution</summary>' +
+              '<div class="spoiler-content">' + solutionBodyHtml + '</div>' +
+            '</details>' +
+            '<div class="endpoint-links" aria-label="Raw endpoints">' +
+              '<span class="endpoint-links-label">Raw files:</span>' +
+              endpointLinks +
+            '</div>' +
+          '</div>'
+        );
+      };
+
+      const selectDate = (dateKey, options = {}) => {
+        const index = selectableDates.indexOf(dateKey);
+        if (index === -1) {
           return;
         }
-        try {
-          await navigator.clipboard.writeText(target.textContent.trim());
-          const original = button.textContent;
-          button.textContent = 'Copied';
-          setTimeout(() => {
-            button.textContent = original;
-          }, 1500);
-        } catch {
-          // Ignore clipboard permission errors
+
+        const puzzle = puzzlesByDate[dateKey] || null;
+        const isToday = dateKey === todayDate;
+
+        headingEl.textContent = isToday ? "Today's Puzzle" : 'Archived Puzzle';
+        dateEl.textContent = dateKey;
+
+        statusEl.className = 'status-badge ' + (
+          !puzzle ? 'status-missing' : puzzle.complete ? 'status-complete' : 'status-incomplete'
+        );
+        statusEl.textContent = !puzzle ? 'No data yet' : puzzle.complete ? 'Complete' : 'Partial data';
+
+        bodyEl.innerHTML = renderPuzzleBodyHtml(puzzle);
+        selectEl.value = dateKey;
+
+        // selectableDates is sorted newest-first, so older day is index + 1 and newer day is index - 1
+        prevBtn.disabled = index >= selectableDates.length - 1;
+        nextBtn.disabled = index <= 0;
+        todayBtn.hidden = isToday;
+
+        document.querySelectorAll('.day.available.selected').forEach((el) => {
+          el.classList.remove('selected');
+        });
+        const matchingDayEl = document.querySelector('.day.available[data-date="' + dateKey + '"]');
+        if (matchingDayEl) {
+          matchingDayEl.classList.add('selected');
+        }
+
+        if (options.updateHash) {
+          const desiredHash = isToday ? '' : '#' + dateKey;
+          if (window.location.hash !== desiredHash) {
+            if (desiredHash) {
+              history.replaceState(null, '', desiredHash);
+            } else {
+              history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
+          }
+        }
+
+        if (options.scrollToViewer && viewerEl) {
+          viewerEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      };
+
+      selectEl.addEventListener('change', () => {
+        selectDate(selectEl.value, { updateHash: true });
+      });
+
+      prevBtn.addEventListener('click', () => {
+        const currentIndex = selectableDates.indexOf(selectEl.value);
+        if (currentIndex >= 0 && currentIndex < selectableDates.length - 1) {
+          selectDate(selectableDates[currentIndex + 1], { updateHash: true });
         }
       });
-    });
+
+      nextBtn.addEventListener('click', () => {
+        const currentIndex = selectableDates.indexOf(selectEl.value);
+        if (currentIndex > 0) {
+          selectDate(selectableDates[currentIndex - 1], { updateHash: true });
+        }
+      });
+
+      todayBtn.addEventListener('click', () => {
+        selectDate(todayDate, { updateHash: true });
+      });
+
+      document.addEventListener('click', async (event) => {
+        const copyBtn = event.target.closest('[data-copy-target]');
+        if (copyBtn) {
+          const target = document.getElementById(copyBtn.dataset.copyTarget);
+          if (!target || !navigator.clipboard) {
+            return;
+          }
+          try {
+            await navigator.clipboard.writeText(target.textContent.trim());
+            const original = copyBtn.textContent;
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => {
+              copyBtn.textContent = original;
+            }, 1500);
+          } catch {
+            // Ignore clipboard permission errors
+          }
+          return;
+        }
+
+        const dayLink = event.target.closest('.day.available[data-date]');
+        if (dayLink) {
+          event.preventDefault();
+          selectDate(dayLink.dataset.date, { updateHash: true, scrollToViewer: true });
+        }
+      });
+
+      document.addEventListener('input', (event) => {
+        const input = event.target.closest('[data-verify-index]');
+        if (!input) {
+          return;
+        }
+        const form = input.closest('[data-verify-form]');
+        const cleaned = input.value.replace(/[^1-5]/g, '').slice(0, 1);
+        input.value = cleaned;
+
+        if (form) {
+          const feedback = form.querySelector('[data-verify-feedback]');
+          if (feedback) {
+            feedback.textContent = '';
+            feedback.className = 'verify-feedback';
+          }
+          if (cleaned) {
+            const nextIndex = Number(input.dataset.verifyIndex) + 1;
+            const nextInput = form.querySelector('[data-verify-index="' + nextIndex + '"]');
+            if (nextInput) {
+              nextInput.focus();
+              nextInput.select();
+            }
+          }
+        }
+      });
+
+      document.addEventListener('keydown', (event) => {
+        const input = event.target.closest('[data-verify-index]');
+        if (!input || event.key !== 'Backspace' || input.value !== '') {
+          return;
+        }
+        const form = input.closest('[data-verify-form]');
+        const prevIndex = Number(input.dataset.verifyIndex) - 1;
+        const prevInput = form && form.querySelector('[data-verify-index="' + prevIndex + '"]');
+        if (prevInput) {
+          prevInput.focus();
+          prevInput.select();
+        }
+      });
+
+      document.addEventListener('paste', (event) => {
+        const input = event.target.closest('[data-verify-index]');
+        if (!input) {
+          return;
+        }
+        const pasted = (event.clipboardData || window.clipboardData).getData('text');
+        const digits = pasted.replace(/[^1-5]/g, '').slice(0, 3);
+        if (digits.length === 0) {
+          return;
+        }
+        event.preventDefault();
+        const form = input.closest('[data-verify-form]');
+        if (!form) {
+          return;
+        }
+        const inputs = Array.from(form.querySelectorAll('[data-verify-index]'));
+        const start = digits.length === 3 ? 0 : Number(input.dataset.verifyIndex);
+        for (let i = 0; i < digits.length && start + i < inputs.length; i += 1) {
+          inputs[start + i].value = digits[i];
+        }
+        const focusIndex = Math.min(start + digits.length, inputs.length - 1);
+        inputs[focusIndex].focus();
+        const feedback = form.querySelector('[data-verify-feedback]');
+        if (feedback) {
+          feedback.textContent = '';
+          feedback.className = 'verify-feedback';
+        }
+      });
+
+      document.addEventListener('submit', (event) => {
+        const form = event.target.closest('[data-verify-form]');
+        if (!form) {
+          return;
+        }
+        event.preventDefault();
+        const dateKey = form.dataset.date;
+        const puzzle = puzzlesByDate[dateKey];
+        const feedback = form.querySelector('[data-verify-feedback]');
+        if (!puzzle || !Array.isArray(puzzle.solution) || puzzle.solution.length !== 3 || !feedback) {
+          return;
+        }
+
+        const guess = Array.from(form.querySelectorAll('[data-verify-index]')).map((el) => el.value.trim());
+        if (guess.some((digit) => !/^[1-5]$/.test(digit))) {
+          feedback.textContent = 'Enter 3 digits from 1 to 5.';
+          feedback.className = 'verify-feedback is-error';
+          return;
+        }
+
+        const isCorrect = guess.every((digit, index) => digit === String(puzzle.solution[index]));
+        if (isCorrect) {
+          feedback.textContent = 'Correct! You solved it.';
+          feedback.className = 'verify-feedback is-correct';
+        } else {
+          feedback.textContent = 'Incorrect. Try again!';
+          feedback.className = 'verify-feedback is-incorrect';
+        }
+      });
+
+      const syncFromHash = () => {
+        const hashDate = window.location.hash.replace(/^#/, '');
+        if (hashDate && selectableDates.includes(hashDate)) {
+          selectDate(hashDate, { updateHash: false });
+        } else if (!hashDate) {
+          selectDate(todayDate, { updateHash: false });
+        }
+      };
+
+      window.addEventListener('hashchange', syncFromHash);
+      if (window.location.hash) {
+        syncFromHash();
+      }
+    })();
   </script>
 </body>
 </html>
