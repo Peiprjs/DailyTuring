@@ -1,3 +1,5 @@
+name: Publish the daily puzzle
+
 on:
   workflow_dispatch:
 

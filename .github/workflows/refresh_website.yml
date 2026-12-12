@@ -1,0 +1,40 @@
+name: Refresh Website
+
+on:
+  workflow_dispatch:
+
+jobs:
+  refresh_website:
+    name: Regenerate and publish the website
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        ref: 'pages'
+    - uses: actions/checkout@v6
+      with:
+        path: main-src
+        fetch-depth: 1
+        ref: 'main'
+    - name: Setup Node
+      uses: actions/setup-node@v6.3.0
+    - name: Generate website
+      run: node main-src/scripts/generate_calendar.js
+    - name: Cleanup helper checkout
+      run: rm -rf main-src
+    - name: Check for changes
+      id: check_changes
+      run: |
+        if [ -n "$(git status --porcelain)" ]; then
+          echo "has_changes=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "has_changes=false" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Commit & Push changes
+      if: steps.check_changes.outputs.has_changes == 'true'
+      uses: Andro999b/push@v1.3
+      with:
+        github_token: ${{ secrets.GH_TOKEN }}
+        branch: pages
