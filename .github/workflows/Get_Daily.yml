@@ -1,25 +1,57 @@
 on:
   schedule:
   - cron: "0 3 * * *"
+  - cron: "0 4 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: get-daily
+  cancel-in-progress: false
 
 
 jobs:
   get_daily:
     name: Get the daily challenge
     runs-on: ubuntu-latest
+    outputs:
+      scraped: ${{ steps.check_existing.outputs.should_run }}
     steps:
     - uses: actions/checkout@v6
       with:
         persist-credentials: false 
         fetch-depth: 0 
+    - name: Check if today's scrape already succeeded
+      id: check_existing
+      run: |
+        set -euo pipefail
+        if [ "${{ github.event_name }}" = "schedule" ]; then
+          today_utc="$(date -u +'%Y-%m-%d')"
+          last_today_commit_date="$(TZ=UTC git log -1 --date=format-local:'%Y-%m-%d' --format='%cd' -- today || true)"
+          all_present=true
+          for endpoint in criteria solution verifiers hash score; do
+            if [ ! -s "today/$endpoint" ]; then
+              all_present=false
+              break
+            fi
+          done
+          if [ "$last_today_commit_date" = "$today_utc" ] && [ "$all_present" = "true" ]; then
+            echo "Today's scrape ($today_utc) is already complete. Skipping retry."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        fi
+        echo "should_run=true" >> "$GITHUB_OUTPUT"
     - name: Setup Node
+      if: steps.check_existing.outputs.should_run == 'true'
       uses: actions/setup-node@v6.3.0
     - name: Install Dependencies
+      if: steps.check_existing.outputs.should_run == 'true'
       run: npm install
     - name: Run main script
+      if: steps.check_existing.outputs.should_run == 'true'
       run: ./run.sh
     - name: Commit & Push changes
+      if: steps.check_existing.outputs.should_run == 'true'
       uses: Andro999b/push@v1.3
       with:
         github_token: ${{ secrets.GH_TOKEN }}
@@ -28,6 +60,7 @@ jobs:
     name: Publish the daily challenge to the GitHub Pages
     runs-on: ubuntu-latest
     needs: get_daily
+    if: needs.get_daily.outputs.scraped == 'true'
     steps:
     - uses: actions/checkout@v6
       with:

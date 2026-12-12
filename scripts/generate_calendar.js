@@ -123,6 +123,69 @@ while (cursorYear < endYear || (cursorYear === endYear && cursorMonth <= endMont
 
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+const getDaysInMonth = (year, month) =>
+    new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+const formatMonthTitle = ({ year, month }) =>
+    new Date(Date.UTC(year, month - 1, 1)).toLocaleString('en-US', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+    });
+
+const formatMonthDuration = (monthCount) => {
+    const years = Math.floor(monthCount / 12);
+    const months = monthCount % 12;
+    const parts = [];
+
+    if (years > 0) {
+        parts.push(`${years} ${years === 1 ? 'year' : 'years'}`);
+    }
+    if (months > 0) {
+        parts.push(`${months} ${months === 1 ? 'month' : 'months'}`);
+    }
+
+    return parts.join(', ');
+};
+
+const monthHasData = ({ year, month }) => {
+    const daysInMonth = getDaysInMonth(year, month);
+    for (let day = 1; day <= daysInMonth; day += 1) {
+        const dateKey = `${year}-${pad2(month)}-${pad2(day)}`;
+        const record = dayRecords.get(dateKey);
+        if (record && record.available) {
+            return true;
+        }
+    }
+    return false;
+};
+
+const calendarItems = [];
+let pendingEmptyMonths = [];
+
+const flushPendingEmptyMonths = () => {
+    if (pendingEmptyMonths.length > 0) {
+        calendarItems.push({
+            type: 'gap',
+            months: pendingEmptyMonths,
+        });
+        pendingEmptyMonths = [];
+    }
+};
+
+for (const entry of monthSequence) {
+    if (monthHasData(entry)) {
+        flushPendingEmptyMonths();
+        calendarItems.push({
+            type: 'month',
+            ...entry,
+        });
+    } else {
+        pendingEmptyMonths.push(entry);
+    }
+}
+flushPendingEmptyMonths();
+
 const renderDayCell = (year, month, day) => {
     const dateKey = `${year}-${pad2(month)}-${pad2(day)}`;
     const record = dayRecords.get(dateKey);
@@ -136,13 +199,9 @@ const renderDayCell = (year, month, day) => {
 };
 
 const renderMonth = ({ year, month }) => {
-    const monthTitle = new Date(Date.UTC(year, month - 1, 1)).toLocaleString('en-US', {
-        month: 'long',
-        year: 'numeric',
-        timeZone: 'UTC',
-    });
+    const monthTitle = formatMonthTitle({ year, month });
     const firstWeekday = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
-    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const daysInMonth = getDaysInMonth(year, month);
 
     const dayCells = [];
     for (let index = 0; index < firstWeekday; index += 1) {
@@ -162,6 +221,47 @@ const renderMonth = ({ year, month }) => {
       </section>
     `;
 };
+
+const renderEmptyMonthGroup = (months) => {
+    const firstMonth = months[0];
+    const lastMonth = months[months.length - 1];
+    const rangeLabel =
+        months.length === 1
+            ? formatMonthTitle(firstMonth)
+            : `${formatMonthTitle(firstMonth)} – ${formatMonthTitle(lastMonth)}`;
+    const totalDays = months.reduce(
+        (sum, entry) => sum + getDaysInMonth(entry.year, entry.month),
+        0
+    );
+    const durationLabel = formatMonthDuration(months.length);
+    const detailParts = [];
+    if (months.length >= 12) {
+        detailParts.push(`${months.length} months`);
+    }
+    detailParts.push(`${totalDays} ${totalDays === 1 ? 'day' : 'days'}`);
+    const toggleLabel =
+        months.length === 1
+            ? 'Show empty month'
+            : `Show ${months.length} empty months`;
+
+    return `
+      <details class="month-gap">
+        <summary class="month-gap-summary">
+          <div class="month-gap-info">
+            <span class="month-gap-duration">${durationLabel} without scrapes</span>
+            <span class="month-gap-range">${rangeLabel} (${detailParts.join(' · ')})</span>
+          </div>
+          <span class="month-gap-toggle">${toggleLabel}</span>
+        </summary>
+        <div class="month-gap-months">
+          ${months.map(renderMonth).join('')}
+        </div>
+      </details>
+    `;
+};
+
+const renderCalendarItem = (item) =>
+    item.type === 'gap' ? renderEmptyMonthGroup(item.months) : renderMonth(item);
 
 const html = `<!doctype html>
 <html lang="en">
@@ -273,6 +373,58 @@ const html = `<!doctype html>
     .day.empty {
       visibility: hidden;
     }
+    .month-gap {
+      grid-column: 1 / -1;
+      background: #111827;
+      border: 1px dashed #475569;
+      border-radius: 0.75rem;
+      padding: 0.9rem 1rem;
+    }
+    .month-gap-summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      cursor: pointer;
+    }
+    .month-gap-summary::-webkit-details-marker {
+      display: none;
+    }
+    .month-gap-info {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .month-gap-duration {
+      font-weight: 600;
+      color: #e2e8f0;
+      font-size: 1rem;
+    }
+    .month-gap-range {
+      color: #94a3b8;
+      font-size: 0.9rem;
+    }
+    .month-gap-toggle {
+      color: #cbd5e1;
+      font-size: 0.85rem;
+      border: 1px solid #334155;
+      border-radius: 0.45rem;
+      padding: 0.3rem 0.65rem;
+      background: #0f172a;
+    }
+    .month-gap-summary:hover .month-gap-toggle {
+      border-color: #64748b;
+    }
+    .month-gap[open] .month-gap-summary {
+      margin-bottom: 1rem;
+    }
+    .month-gap-months {
+      display: grid;
+      gap: 1.25rem;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    }
   </style>
 </head>
 <body>
@@ -285,7 +437,7 @@ const html = `<!doctype html>
       <span class="legend-item"><span class="swatch unavailable"></span> Missing or incomplete data</span>
     </div>
     <div class="calendar">
-      ${monthSequence.map(renderMonth).join('')}
+      ${calendarItems.map(renderCalendarItem).join('')}
     </div>
   </main>
 </body>
