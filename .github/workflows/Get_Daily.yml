@@ -1,3 +1,5 @@
+name: Obtain the daily puzzle
+
 on:
   schedule:
   - cron: "0 3 * * *"
